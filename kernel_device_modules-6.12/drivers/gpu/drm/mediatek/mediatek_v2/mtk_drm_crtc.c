@@ -376,12 +376,16 @@ static int mtk_drm_crtc_pwr_check(struct mtk_drm_private *priv)
 static void mtk_drm_crtc_finish_page_flip(struct mtk_drm_crtc *mtk_crtc)
 {
 	struct drm_crtc *crtc = &mtk_crtc->base;
+	struct drm_pending_vblank_event *event;
 	unsigned long flags;
 
 	spin_lock_irqsave(&crtc->dev->event_lock, flags);
-	drm_crtc_send_vblank_event(crtc, mtk_crtc->event);
-	drm_crtc_vblank_put(crtc);
+	event = mtk_crtc->event;
 	mtk_crtc->event = NULL;
+	if (event) {
+		drm_crtc_send_vblank_event(crtc, event);
+		drm_crtc_vblank_put(crtc);
+	}
 	spin_unlock_irqrestore(&crtc->dev->event_lock, flags);
 }
 
@@ -19306,8 +19310,10 @@ static void mtk_drm_crtc_atomic_begin(struct drm_crtc *crtc,
 	CRTC_MMP_EVENT_START(index, atomic_begin,
 			(unsigned long)mtk_crtc->event,
 			(unsigned long)mtk_crtc_state->base.event);
-	if (mtk_crtc->event && mtk_crtc_state->base.event)
-		DRM_ERROR("new event while there is still a pending event\n");
+	if (mtk_crtc->event && mtk_crtc_state->base.event) {
+		DRM_ERROR("new event while there is still a pending event; completing old one\n");
+		mtk_drm_crtc_finish_page_flip(mtk_crtc);
+	}
 
 	comp = mtk_ddp_comp_request_output(mtk_crtc);
 	if (mtk_drm_helper_get_opt(priv->helper_opt, MTK_DRM_OPT_SPHRT)) {

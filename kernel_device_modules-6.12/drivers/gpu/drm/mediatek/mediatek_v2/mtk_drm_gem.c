@@ -420,6 +420,22 @@ static int mtk_drm_gem_object_mmap(struct drm_gem_object *obj,
 	struct mtk_drm_private *priv = obj->dev->dev_private;
 
 	/*
+	 * Imported dma-buf: mtk_gem->cookie is NULL and mtk_gem->dma_addr holds
+	 * an IOMMU/device address rather than a physical/dma_alloc_attrs() buffer.
+	 * Delegate mmap to the exporter via dma_buf_mmap() and drop the ref taken
+	 * by drm_gem_mmap_obj().
+	 */
+	if (obj->import_attach) {
+		vma->vm_private_data = NULL;
+		vma->vm_ops = NULL;
+
+		ret = dma_buf_mmap(obj->import_attach->dmabuf, vma, 0);
+		drm_gem_object_put(obj);
+
+		return ret;
+	}
+
+	/*
 	 * dma_alloc_attrs() allocated a struct page table for mtk_gem, so clear
 	 * VM_PFNMAP flag that was set by drm_gem_mmap_obj()/drm_gem_mmap().
 	 */

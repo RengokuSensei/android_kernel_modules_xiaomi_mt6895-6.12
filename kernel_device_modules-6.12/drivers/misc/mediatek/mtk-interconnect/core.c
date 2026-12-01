@@ -99,6 +99,14 @@ static struct icc_path *path_init(struct device *dev, struct icc_node *dst,
 	path->num_nodes = num_nodes;
 
 	for (i = num_nodes - 1; i >= 0; i--) {
+		if (WARN_ON(!node || !node->provider)) {
+			while (++i < num_nodes) {
+				hlist_del(&path->reqs[i].req_node);
+				path->reqs[i].node->provider->users--;
+			}
+			kfree(path);
+			return ERR_PTR(-EINVAL);
+		}
 		node->provider->users++;
 		hlist_add_head(&path->reqs[i].req_node, &node->req_list);
 		if (i == 0)
@@ -146,6 +154,9 @@ static struct icc_path *path_find(struct device *dev, struct icc_node *src,
 					goto out;
 				}
 
+				if (!tmp->provider)
+					continue;
+
 				if (tmp->is_traversed)
 					continue;
 
@@ -170,6 +181,10 @@ out:
 
 	/* reset the traversed state */
 	list_for_each_entry_reverse(n, &visited_list, search_list)
+		n->is_traversed = false;
+	list_for_each_entry_reverse(n, &traverse_list, search_list)
+		n->is_traversed = false;
+	list_for_each_entry_reverse(n, &edge_list, search_list)
 		n->is_traversed = false;
 
 	if (found)
