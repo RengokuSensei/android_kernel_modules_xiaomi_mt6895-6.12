@@ -618,8 +618,7 @@ PYEOF
     # in probe and fails with 'failed to get usb role' if mtu3 has not
     # registered it yet (2026-08-11 real device).
     #
-    # Run 91: Re-enable mali_kbase_mt6895 in early modules.load now that
-    # guarded CSG 6 auto-patch is active, allowing SurfaceFlinger to access /dev/mali0.
+    # Re-enable mali_kbase in early modules.load so SurfaceFlinger can access /dev/mali0.
     # Exclude clk-disable-unused to prevent early display clock shutdown.
     python3 - <<'PYEOF' > modules.load.tmp
 import sys

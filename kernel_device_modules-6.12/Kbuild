@@ -35,6 +35,8 @@ obj-y += drivers/soc/mediatek/
 
 obj-y += drivers/regulator/
 
+obj-y += drivers/cpufreq/
+
 obj-y += drivers/leds/
 
 obj-y += drivers/power/supply/

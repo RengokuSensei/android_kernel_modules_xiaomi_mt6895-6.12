@@ -1,41 +1,29 @@
 # kernel_xiaomi_mt6895-6.12
 
-> **Porting Status Overview:** See [STATUS.md](STATUS.md).
-> **Real Device Milestone (Run 105 - November 2026):** **Full Linux 6.12 GKI kernel boots into complete Android 16 userspace on POCO X4 GT / Redmi K50i (`xaga` / `xagain`, Dimensity 8100)**! Survived **110 seconds** of continuous Android 16 userspace operation with `init`, `zygote64`, `system_server`, `DisplayManagerService`, `hwcomposer`, and `FBE` userdata decryption fully active on physical hardware.
-> **DVFSRC & Low-Level Clock Alignment (Run 107):** Added `mtk-dvfsrc-start.ko` module, exposed runtime `dram_floor_opp` module parameter callback, and injected `ignore_loglevel` into kernel bootline to prevent log drops during early display and GPU clock transitions.
-> **Packaging & Verification Suite:** Integrated `vrt-check.py` for vendor ramdisk table (VRT) header v4 verification into `build.sh`, added mathematical symbol closure solver (`select-modules.py`), gap auditor (`audit-modules.py`), and device tree overlay fixup tester (`check-dtb.sh`).
-> **Offline Crash Diagnostics:** Integrated the XAGR printk mirror buffer patches (`docs/lk-log-patches/`) targeting the `0x7ffbf000` DRAM log_store region for recovering early-boot panics via `expdb`.
-> **CSF Reset & Firmware Recovery Breakthrough (Run 105):** Eliminated the 17.3-second rwsem lock inversion deadlock between fault worker and reset worker via fast 10ms timeout bypass. Resolved the firmware reload trace buffer hang (`kmap_atomic` virtual memory freeze) via direct `interface->kernel_map` access with memory barriers. GPU soft-reset now succeeds in ~315ms!
-> **Mali Valhall GPU Driver Port:** Arm Mali Valhall CSF driver suite (`mali_kbase_mt6895.ko`, `mali_prot_alloc.ko`, `mali_mgm.ko`) ported from MT6895 stock baseline to Linux 6.12 GKI kernel APIs (`vm_flags_set/clear`, `dma_resv` locking, Kbuild out-of-tree build rules) providing `/dev/mali0` for Android 16 SurfaceFlinger hardware acceleration.
-> **Microtrust Beanpod TEE 520:** Ported to Linux 6.12 GKI, enabling hardware KeyMint and seamless `/data` encryption/decryption at boot.
-> **Fingerprint Update:** Goodix GF3626ZS9 capacitive fingerprint driver ported to standard Linux 6.12 SPI subsystem APIs via PR #4.
+> **Latest Breakthrough (December 2026):** Integrated the full `5.10`-userspace/firmware compatibility layer for Linux 6.12 (ported from [`BkaNeko/xaga-6.12-kernel`](https://github.com/BkaNeko/xaga-6.12-kernel)): replaced `mali-valhall` (`r32p1`) with OPPO's MT6895 `mali-r54` (`r54p1-11eac0`, UK `1.38`), added the `5.10` GPUEB IPI bridge, GED OPP defer + utilization exports, `5.10` HWC `0xc0806445` layering translation, `0x0a..` DRM plane modifiers & OVL alpha blend preservation, MML PQ HAL translation, `dsi0` `MT6895_POWER_DOMAIN_DISP` + DSI/RDMA IRQ quiesce + LK FB post-IOMMU unwind, NXP NFC/eSE (`nxp_i2c.ko` + `p73.ko`), and `mediatek-cpufreq-hw.ko` (`policy0/4/7`).
+> **Real Device Baseline (Run 105 - November 2026):** Linux 6.12 GKI kernel booted into Android 16 userspace on POCO X4 GT / Redmi K50i (`xaga` / `xagain`, Dimensity 8100), decrypting FBE `/data` via Microtrust Beanpod TEE 520 (`isee.ko`) before stalling on the old `r32p1` GPU MMU shareability fault and `5.10` HWC/GPUEB ABI mismatches.
+> **DVFSRC & Packaging Verification:** `mtk-dvfsrc-start.ko`, `vrt-check.py` (VRT header v4 + legacy LZ4 checks), [`check_syms.py`](scripts/check_syms.py), `select-modules.py`, `audit-modules.py`, `check-dtb.sh`, and XAGR early LK ring buffer patches ([`docs/lk-log-patches/`](docs/lk-log-patches/)).
 
 ---
 
 ## Current Condition
 
-As of **Run 105** (November 2026), the porting progress on physical hardware (**POCO X4 GT / Redmi K50i / Redmi Note 11T Pro — `xaga`**, MediaTek Dimensity 8100 / `MT6895`) running **Android 16 (AresOS)** on Linux kernel **6.12 GKI**:
+Targeting Android 16 / MIUI / HyperOS stock vendor partitions on **POCO X4 GT / Redmi K50i / Redmi Note 11T Pro (`xaga`, MediaTek Dimensity 8100 / `MT6895`)** with Linux **6.12 GKI**:
 
-### 🟢 Fully Operational on Device
-- **Core Kernel & Userspace Boot:** Linux 6.12 GKI boots completely into Android 16 userspace; `init`, `zygote64`, `system_server`, `DisplayManagerService`, and `hwcomposer` are fully running. Survived **110 seconds** of continuous Android 16 operation under full userspace load.
-- **Hardware Cryptography & Security:** Microtrust Beanpod TEE 520 (`isee`) is active, handling KeyMint and seamlessly decrypting File-Based Encryption (FBE) on the `/data` partition during boot.
-- **Display Subsystem:** MTK DRM v2, DSI, DSC, and dual L16 panels (`panel-l16`) initialize and display frames.
-- **Storage Subsystem:** UFS 3.1 storage is stable with `mt6363_vufs12` and `mt6363_vufs18` always-on power regulators, eliminating all I/O errors.
-- **Peripherals & Drivers:** Goodix capacitive fingerprint (`goodix_cap`) ported to 6.12 SPI APIs; touch controller (`nt36672c`), haptics, battery gauge (`bq28z610`), dual charge pumps (`ln8000`/`sc8551`), and platform power management are wired.
-- **Mali CSF Infrastructure & Self-Healing Reset:** Arm Mali Valhall CSF driver suite (`mali_kbase_mt6895.ko`, `mali_mgm.ko`, `mali_prot_alloc.ko`) compiles clean, exposes `/dev/mali0`, loads CSF firmware into MCU address space (AS0), and successfully executes full GPU soft-reset (~315ms) and firmware reload recovery without deadlocks.
-- **Platform Hardware Subsystem Parity:**
-  - **MCUPM v2 & FHCTL:** GPU power domains and clock calibration initialize cleanly with probe deferral and IPI dependency ordering matching stock.
-  - **GPUEB:** GPU Event Bus stride and recv_table 4-element alignment verified.
-  - **DVFS & Thermal:** MediaTek `gpufreq_v2` and Gas Engine (`ged.ko`) actively monitor GPU thermal states.
+### 🟢 Implemented & Verified in Build / Host Tests
+- **Arm Mali-G610 MC6 (`mali-r54`, `r54p1-11eac0`, UK `1.38`):** Replaced the `r32p1-01eac0` (`mali-valhall`) stack (which triggered `GPU_SHAREABILITY_FAULT 0x88` under RenderEngine load) with OPPO MT6895 `mali-r54` (`mali_kbase.ko`, `mali_mgm.ko`, `mali_prot_alloc.ko`) matching stock userspace `libGLES_mali.so` and `mali_csffw.bin`, plus tolerance when the optional GPU QoS DT node is absent.
+- **5.10 GPUEB Bridge & GED Deferral:** Added `gpufreq_xaga_legacy.c` (`5.10 <-> 6.12` IPI command/limiter/shmem translation, local spinlock IRQ flags) gated on root DT `xaga,dt-ver`, gated `/proc/ged` creation in `ged_main.c` behind usable OPP counts (`-EPROBE_DEFER`), and exported `ged_dvfs_get_util_{active,3d,ta,comp}` in `ged_dvfs.c`.
+- **5.10 HWC, DRM Plane Modifiers, OVL Blend & MML PQ:**
+  - Intercepted legacy HWC `DRM_MTK_LAYERING_RULE` (`0xc0806445`, `128`-byte header / `60`-byte layers) in `mtk_drm_drv.c` + `mtk_layering_rule_base.c`.
+  - Declared `0x0a..` private buffer modifiers in `mtk_drm_plane.c` and decoded `0x0a` alpha flags (`PREMULTI` / `COVERAGE` before `CONST_BLD`) via `mtk_fb_get_modifier()` in `mtk_disp_ovl.c`.
+  - Added legacy MML PQ ioctl translation (`0xc1d05700/01`, `0xc1c05702/03`) in `mtk-mml-pq-core.c`.
+- **Display Power Domains, IRQs & LK FB Timing:** Attached `MT6895_POWER_DOMAIN_DISP` to `dsi0` in `mt6895.dts`, added synchronous `DSI`/`RDMA` IRQ quiesce across poweroff/unprepare, and added post-IOMMU attach error unwind in `mtk_drm_gem.c` / `mtk_drm_crtc.c`.
+- **eSE / NFC Hang Prevention (`nxp_i2c.ko` + `p73.ko`):** Added NXP `nxp-i2c` + `p73-spi` drivers matching `cust_mt6895_nfc_nxp.dtsi` (`qcom,nq-nci` + `nxp,p61`) with DT-compatible lookup in `p73_dev_open()` so Microtrust `vendor.secure_element` does not hang in `TEE_IOC_INVOKE` before lockscreen.
+- **CPUFreq & Clock/USB/Storage Parity:** Enabled `mediatek-cpufreq-hw.ko` (`policy0/4/7` DVFS), `clk-fhctl-mcupm.c` / `clk-fhctl.c` probe deferral guards, `xhci-mtk-hcd-v2` before `mtu3` ordering, `NVT36672C` touch + `xiaomi_touch`, `goodix_cap` fingerprint, `mt6375` PMIC/charger/gauge, and Microtrust TEE 520 (`isee.ko`).
 
-### 🟡 Active Focus (Run 105 → Run 106)
-- **1. Mali Valhall GPU Shareability Fault (`GPU_SHAREABILITY_FAULT 0x88`):**
-  - **Issue:** SurfaceFlinger / RenderEngine triggers `GPU_SHAREABILITY_FAULT` (exception `0x88`, AS1, address `0x98000000ff`) when mapping GPU buffers (`PTE SH=3 ATTR=0`).
-  - **Current State:** The kernel survives the initial wedge because Run 105 fixed the 17.3s rwsem lock inversion deadlock and firmware reload trace buffer hang, allowing clean soft-reset and firmware reload. However, repeated faults trigger a reset loop until Android `watchdogd` / `init` restarts userspace after ~110 seconds.
-  - **Run 106 Investigation:** Aligning page table entry shareability attributes (`SH=3` vs `SH=0`), verifying `AS_MEMATTR` register programming against Stock 5.10, confirming `TRANSCFG` page table walk configuration, and auditing MediaTek ACP/CCU bus protection registers.
-- **2. Early USB Gadget Driver Stability (`android_set_disconnected`):**
-  - **Issue:** Connecting or cycling USB cable during early kernel boot ($t \approx 2.9$s) causes a NULL pointer dereference in `android_set_disconnected` at offset `0x1b4` if the ConfigFS gadget state machine has not finalized.
-  - **Run 106 Fix:** Add NULL pointer guard checks in the USB gadget disconnect handler.
+### 🟡 Pending On-Device Validation
+- **Next Device Flash Test:** Validate full Android boot through `boot_completed=1` and lockscreen UI/touch with the new `mali-r54` + HWC/MML/GPUEB + `nxp_i2c`/`p73` + `mediatek-cpufreq-hw` images.
+- **Disabled / Later-Phase Subsystems:** `adsp/` and `audio_ipi/` remain commented out in `drivers/misc/mediatek/Makefile` (audio DSP & camera ISP/connectivity bringup follow after lockscreen verification). Note `audio_ipi_dma.c` still needs queue-ready guards before re-enabling `audio_ipi.ko`.
 
 ---
 
@@ -129,14 +117,14 @@ All drivers are registered in Kleaf's `kernel/kleaf/mgk_64.bzl` and `BUILD.bazel
 | **MTK Platform Modules (123 ko)** | Complete platform module suite synchronized from ALPS tree |
 | **MTK DRM Subsystem (60+ modules)** | `mediatek_v2` (80+ files), `mml`, `gpufreq v2`, `slbc`, `system_heap`, `mmdvfs`, `vmm` (0 undefined symbols) |
 | **Microtrust Beanpod TEE 520 (`isee`)** | Beanpod KeyMint & Userdata Decryption driver ported to Linux 6.12 GKI |
-| **Mali Valhall GPU (`mali_kbase_mt6895`, `mali_prot_alloc`, `mali_mgm`)** | Dimensity 8100 Mali-G610 MC6 CSF driver ported to Linux 6.12 GKI with MT6895 DVFS, power management, and Android 16 HAL compatibility (`r32p1-01eac0`) |
+| **NXP NFC & eSE (`nxp_i2c.ko`, `p73.ko`)** | NXP NCI I2C + P73 SPI secure element drivers with DT-compatible lookup preventing `vendor.secure_element` TEE hang |
+| **CPUFreq HW (`mediatek-cpufreq-hw.ko`)** | Hardware `policy0/4/7` CPU frequency scaling driver (`450MHz..2.85GHz`) |
+| **Mali Valhall GPU (`mali_kbase`, `mali_prot_alloc`, `mali_mgm`)** | OPPO MT6895 Mali-G610 MC6 `mali-r54` (`r54p1-11eac0`, UK `1.38`) driver matching stock `libGLES_mali.so` + `mali_csffw.bin`, replacing the `r32p1` port |
 
-### Mali Valhall CSF GPU Driver Architecture (Linux 6.12 GKI)
-- **CSF Backend:** Direct Command Stream Frontend (`MALI_USE_CSF=1`) hardware scheduler support for Valhall architecture (Mali-G610 MC6 / Dimensity 8100).
-- **VMA & Memory Subsystem:** Converted memory allocations to Linux 6.12 `vm_flags_set()` and `vm_flags_clear()`, with `dma_resv_lock()` wrapped around DMA-BUF attachments. Migrated VMA unmapped area lookups in `thirdparty/mali_kbase_mmap.c` to native `current->mm->get_unmapped_area()` under Linux 6.1+ Maple Tree (`mm_mt`).
-- **Kernel MM & Driver Core Modernization:** Adapted user page pinning (`pin_user_pages_remote`, `pin_user_pages`), eliminated removed `__GFP_ATOMIC` flag references, handled per-process RSS tracking for 6.2+ `percpu_counter rss_stat`, safely guarded removed `register_shrinker()` APIs, hardened `kthread_create()` against format-security warnings, updated `dev_pm_opp_set_regulators()` to NULL-terminated arrays with token tracking, adapted `dma_set_max_seg_size()` for Linux 6.6+ `void` return semantics, and provided `strlcpy` compatibility helper for Linux 6.8+ GKI.
-- **Power Management & DVFS:** Linked with MediaTek `gpufreq_v2` using `GPU_PWR_ON` and `GPU_PWR_OFF` state transitions, asynchronous power callbacks, and MTCMOS/SPM integration.
-- **Allocation & Dependency Order:** Automated `modules.dep` sequencing ensuring `mali_prot_alloc.ko`, `mali_mgm.ko`, `mtk_gpufreq_wrapper.ko`, `mtk_gpufreq_mt6895.ko`, `gpu_bm.ko`, and `ged.ko` initialize before `mali_kbase_mt6895.ko` to create `/dev/mali0`.
+### Mali Valhall CSF GPU Driver Architecture (`mali-r54` / Linux 6.12 GKI)
+- **DDK & ABI Parity:** Uses OPPO Android 16 / Linux 6.12 `r54p1-11eac0` (`UK 1.38`) `mali_kbase.ko` with `mali_mgm.ko` and `mali_prot_alloc.ko`, matching the stock userspace Vulkan/GLES blob and CSF firmware while tolerating the missing optional GPU QoS record node.
+- **5.10 GPUEB Bridge & GED Coordination:** [`gpufreq_xaga_legacy.c`](kernel_device_modules-6.12/drivers/gpu/mediatek/gpufreq/v2/gpufreq_xaga_legacy.c) translates `6.12` GPUFREQ IPI commands, limiter IDs, and split `0x400` shmem layout to xaga's signed `5.10` GPUEB firmware; `ged.ko` defers `/proc/ged` until OPPs are populated and exports `ged_dvfs_get_util_*`.
+- **Allocation & Dependency Order:** Automated `modules.dep` sequencing ensures `mali_prot_alloc.ko`, `mali_mgm.ko`, `ged.ko`, `clk-mt6895-mfgcfg.ko`, and `fhctl.ko` initialize before `mali_kbase.ko` to expose `/dev/mali0`.
 
 ---
 
@@ -146,9 +134,9 @@ On MediaTek platforms, the GPU does not operate in isolation—it is part of a t
 
 | Hardware Block | Physical Hardware Role | Kernel Modules / Drivers | Firmware / Interface |
 | :--- | :--- | :--- | :--- |
-| **Arm Mali-G610 MC6** | GPU 3D rendering, compute engines, job queues, shader cores | `mali_kbase_mt6895.ko`<br>`mali_mgm.ko`<br>`mali_prot_alloc.ko` | Direct MMIO registers + IRQ lines mapped in `xaga-mt6895.dtsi` |
+| **Arm Mali-G610 MC6** | GPU 3D rendering, compute engines, job queues, shader cores | `mali_kbase.ko`<br>`mali_mgm.ko`<br>`mali_prot_alloc.ko` | Direct MMIO registers + IRQ lines + `mali_csffw.bin` |
 | **SSPM** *(Smart System Power Manager)* | Dedicated **Cortex-M4** hardware co-processor managing real-time low-power states, DRAM bandwidth limits, and GPU frequency bounding | `tinysys-scmi.ko`<br>`sspm_v3.ko`<br>`mtk_tinysys_ipi.ko` | **`sspm.img`**<br>Communicates via ARM SCMI mailbox and shared SYSRAM buffer |
-| **GPUEB** *(GPU Event Bus)* | Hardware performance counter bus monitoring GPU frame execution time, load bursts, and thermal output | `mtk_gpueb.ko`<br>`ged.ko` (`src/ged_eb.c`) | Direct interconnect bus registers |
+| **GPUEB** *(GPU Event Bus)* | Hardware performance counter bus monitoring GPU frame execution time, load bursts, and thermal output | `mtk_gpueb.ko`<br>`gpufreq_xaga_legacy.c`<br>`ged.ko` | Stock `5.10` GPUEB firmware via `5.10 <-> 6.12` IPI/shmem bridge |
 | **DVFSRC & MT6315 PMIC** | Hardware Dynamic Voltage/Frequency Scaling Resource Collector + Buck Regulator for `V_GPU` power rails | `mtk-dvfsrc*.ko`<br>`mtk_gpufreq_mt6895.ko`<br>`mtk_gpu_hal.ko` | Controls `VGPU_DVFS` and `VGPU_SRAM` power domains |
 | **EMI / SMI** *(Ext. Memory Interface & Smart Multimedia Interface)* | LPDDR5 memory controller, QoS bus arbitration, memory bandwidth throttling | `mtk_qos.ko`<br>`mtk_gpu_qos.ko`<br>`gpu_bm.c` | Shares bandwidth tables with SSPM over SCMI (`qos_ipi_to_sspm_scmi_command`) |
 | **MTK IOMMU & EMI MPU** | Address translation (MMU-500) and hardware memory firewall protecting GPU buffers and DRM secure memory | `mtk_iommu.ko`<br>`emimpu.ko`<br>`system_heap.ko` | Hardware Translation Lookaside Buffers (TLB) |
@@ -158,12 +146,11 @@ On MediaTek platforms, the GPU does not operate in isolation—it is part of a t
 
 ```mermaid
 graph TD
-    A["1. Hardware Mailbox & Clocks (tinysys-scmi.ko)"] --> B["2. SSPM Co-Processor Buffer (sspm_v3.ko)"]
-    B --> C["3. Bus Bandwidth QoS Engine (mtk_qos.ko)"]
-    C --> D["4. GPU QoS Arbitrator (mtk_gpu_qos.ko)"]
-    D --> E["5. MediaTek Gas Engine Driver (ged.ko)"]
-    E --> F["6. Arm Mali GPU Driver (mali_kbase_mt6895.ko)"]
-    F --> G["7. /dev/mali0 created -> Android UI (SurfaceFlinger)"]
+    A["1. Hardware Mailbox & Clocks (tinysys-scmi.ko)"] --> B["2. SSPM / GPUEB Legacy Bridge (mtk_gpueb.ko, gpufreq_v2)"]
+    B --> C["3. Memory & Clock Deps (mali_prot_alloc.ko, mali_mgm.ko, fhctl.ko)"]
+    C --> D["4. MediaTek Gas Engine Driver (ged.ko, waits for GPUEB OPPs)"]
+    D --> E["5. Arm Mali GPU Driver (mali_kbase.ko, r54p1-11eac0)"]
+    E --> F["6. /dev/mali0 created -> HWC & SurfaceFlinger Composition"]
 ```
 
 ---
@@ -174,56 +161,51 @@ graph TD
 
 | Item | Details |
 |------|---------|
-| **200+ Kernel Modules** | All OOT modules compile clean (`-Werror`), 0 undefined symbols |
-| **CI/CD Pipeline** | GitHub Actions: automated cloud compilation on every push |
-| **Full Kernel Packaging** | CI supports full `Image.gz` + flashable `boot.img`/`vendor_boot.img`/`dtbo.img` packaging |
-| **Fingerprint Driver** | Goodix GF3626ZS9 ported to Linux 6.12 standard SPI APIs (PR #4, merged) |
-| **Display DRM Handoff** | Early boot display pipeline fix — MTCMOS power-on ordering + DSI clock preparation |
-| **Vendor Firmware Staging** | `vendor_firmware/` directory structure + `build.sh` auto-staging for `gz`/`tee`/`sspm`/`mcupm`/`pi_img` |
-| **Recovery Boot** | Verified on real hardware: boots into recovery with working display |
-| **UFS Power Stability** | `mt6363_vufs12` & `mt6363_vufs18` configured `regulator-always-on`, eliminating all I/O errors |
-| **Full Android 16 Userspace Boot** | Verified on physical device: boots Android 16, decrypts FBE `/data`, runs `zygote64`, `system_server`, `DisplayManagerService`, and `hwcomposer` |
-| **Mali Valhall Driver Port** | `mali_kbase_mt6895.ko`, `mali_prot_alloc.ko`, `mali_mgm.ko` ported to Linux 6.12 GKI with MT6895 platform wiring |
-| **Android 16 VABC Ramdisk** | Upgraded base boot asset from Android 12 GSI to native Android 16 with `snapuserd` (Closes #7) |
-| **Camera Sensor Build Rules** | 6 xaga camera sensor drivers registered in Kbuild & Bazel build systems (Closes #6) |
-| **Documentation** | Fully translated to English (`STATUS.md`, `BRINGUP.md`, `xaga-drm-restore.md`, `xaga-log-capture.md`) |
-| **110s Device Uptime Milestone (Run 105)** | Verified on physical hardware: survived 110s continuous Android 16 uptime under active RenderEngine load |
-| **DVFSRC & Clock Alignment (Run 107)** | Added `mtk-dvfsrc-start.ko`, exposed runtime `dram_floor_opp` module parameter, and injected `ignore_loglevel` |
-| **Packaging & Verification Suite** | Integrated `vrt-check.py` into `build.sh` (validates header v4 VRT offsets & legacy LZ4 streams); added `select-modules.py`, `audit-modules.py`, and `check-dtb.sh` |
-| **XAGR Early LK Crash Persistence** | Preserved full patchset (`0001`–`0005`) in `docs/lk-log-patches/` for `0x7ffbf000` DRAM log_store recovery via `expdb` |
-| **CSF Reset Deadlock Resolution (Run 105)** | Eliminated 17.3s rwsem lock inversion between fault worker and reset worker via 10ms timeout bypass |
-| **Firmware Reload Recovery (Run 105)** | Fixed `kmap_atomic` virtual memory freeze in trace buffer reload via direct mapping & `dmb(ish)` memory barriers |
-| **GPUEB & FHCTL Parity (Run 102-103)** | Resolved GPUEB 4-element stride mismatch and clock FHCTL probe deferral & memory caching |
-| **Native ACE-Lite Coherency (Run 86)** | Configured native `COHERENCY_ACE_LITE` (mode 0) and ACP MMIO sequences matching Dimensity 8100 hardware |
+| **227+ Kernel Modules** | All OOT modules compile clean, `check_syms.py` reports 0 unresolved/ordering errors |
+| **CI/CD Pipeline** | GitHub Actions: automated cloud compilation & artifact packaging on every push |
+| **Full Kernel Packaging** | CI produces `Image.gz` + flashable `boot_new.img` / `vendor_boot_new.img` / `dtbo_new.img` |
+| **Mali r54p1 (`r54p1-11eac0`)** | OPPO MT6895 `mali-r54` (`mali_kbase.ko`, `mali_mgm.ko`, `mali_prot_alloc.ko`) integrated with optional QoS tolerance |
+| **GPUEB 5.10 Bridge & GED Defer** | `gpufreq_xaga_legacy.c`, local spinlock IRQ flags, `-EPROBE_DEFER` before `/proc/ged`, `ged_dvfs_get_util_*` exports |
+| **5.10 HWC, Modifiers, OVL & MML PQ** | `0xc0806445` layering ioctl, `0x0a..` modifiers, OVL alpha blend preservation (`mtk_fb_get_modifier`), and `mtk-mml-pq-core` translation |
+| **Display Power & IRQ Safety** | `dsi0` `MT6895_POWER_DOMAIN_DISP`, `DSI`/`RDMA` IRQ quiesce, LK FB post-IOMMU unwind |
+| **NXP NFC & eSE (`nxp_i2c`, `p73`)** | Built & matched by DT compatible (`qcom,nq-nci` / `nxp,p61`) to prevent `vendor.secure_element` pre-lockscreen freeze |
+| **CPUFreq HW & FHCTL Guard** | `mediatek-cpufreq-hw.ko` (`policy0/4/7`) + `fhctl` `get_mcupm_ipidev()` / `get_gpueb_ipidev()` defer guards |
+| **Fingerprint, Touch & Charging** | `goodix_cap`, `NVT36672C` + `xiaomi_touch`, `mt6375`, `bq28z610`, `ln8000`/`sc8551` |
+| **Microtrust TEE & UFS Stability** | Beanpod TEE 520 (`isee.ko`) FBE decryption + `mt6363_vufs12` / `mt6363_vufs18` always-on regulators |
+| **Packaging & Host Unit Tests** | `vrt-check.py`, `check_syms.py`, `fdtoverlay` checks, and 6 host C unit test suites (`gpufreq-xaga-legacy`, `xaga-layering-abi`, `xaga-plane-modifiers`, `xaga-pq-abi`, `xaga-ovl-blend`, `xaga-p73-open`) |
+
+### 🧰 Next Device Test & Verification Steps
+
+After CI finishes building and you download the `xaga-6.12-flashable-images` artifact (`boot_new.img`, `vendor_boot_new.img`, `dtbo_new.img`):
+
+1. **Enter Fastboot** on Slot A (`fastboot getvar current-slot` -> verify `a`; keep your working stock Slot B or local stock backups untouched for recovery) and flash all three images:
+   ```bash
+   fastboot flash boot_a boot_new.img
+   fastboot flash vendor_boot_a vendor_boot_new.img
+   fastboot flash dtbo_a dtbo_new.img
+   fastboot reboot
+   ```
+2. **Monitor host USB & ADB arrival cleanly** (to separate any reboot loop from a single continuous boot):
+   ```bash
+   journalctl -k -f | grep -iE "usb|tty|android|201c|adb"
+   ```
+3. **Once ADB comes up**, verify lockscreen/subsystem state before exercising UI:
+   ```bash
+   adb wait-for-device
+   adb shell getprop sys.boot_completed
+   adb shell 'dmesg | grep -iE "XAGA|mali|ged|gpufreq|p73|nxp|dsi|cpufreq"'
+   adb shell 'ls -l /dev/mali0 /dev/p73 /sys/devices/system/cpu/cpufreq/'
+   ```
+   - Note: `console=tty0` is omitted and `xaga_skip_first_wfe` remains at its default `true` in `vendor_boot_new.img` (preventing the fbcon lock / white-screen Event 313 stall seen in Boot A).
 
 ### 🔧 Remaining Gaps
 
 | # | Gap | Severity | Notes |
 |---|-----|----------|-------|
-| 1 | **GPU Shareability Fault (0x88)** | Critical | SurfaceFlinger buffer mapping triggers `GPU_SHAREABILITY_FAULT` (AS1, PTE SH=3); resolving PTE/MEMATTR/coherency |
-| 2 | **Early USB Gadget Null Guard** | High | NULL pointer dereference in `android_set_disconnected` during cable attachment at $t \approx 2.9$s |
-| 3 | **SurfaceFlinger 3D Composition** | In Progress | Blocked on shareability fault resolution; once solved, UI composition will transition from software/HWC fallback to full Mali 3D HWUI |
-| 4 | **Fingerprint TEE daemon** | Non-blocking | `goodix_cap` kernel driver is ported; needs matching TEE user-space daemon + real hardware testing |
-| 5 | **Touchscreen Firmware** | Needs device | `nt36672c` firmware binary must be placed in `/vendor/firmware` partition |
-| 6 | **Audio & Camera Subsystems** | Phase 3 | Register MT6368/MT6363 audio codec and test camera sensors with V4L2 stack |
-
-### 🗺️ Project Roadmap & Next Steps
-
-#### Phase 1: GPU Shareability Fault Elimination (Current - Run 106)
-- **PTE & Memory Attributes:** Audit page table entry shareability bits (`SH=3` vs `SH=0`) and memory attribute indices (`ATTR=0`) mapped by RenderEngine.
-- **AS_MEMATTR & TRANSCFG:** Verify `AS_MEMATTR` register programming and Outer-Shareable PTW configuration against Stock 5.10.
-- **Bus Protection & Snoop Disparity:** Validate `L2_MMU_CONFIG` snoop disparity settings and verify MFG bus protect lines before issuing resets.
-- **Early USB Guard:** Implement NULL pointer safety checks in `android_set_disconnected` in the USB gadget driver to prevent early-boot panics.
-
-#### Phase 2: SurfaceFlinger 3D HWUI Acceleration & Display Smoothing
-- Achieve persistent, crash-free SurfaceFlinger composition with zero GPU resets.
-- Verify SkiaVk / SkiaGL pipeline execution and hardware buffer flips.
-- Enable MediaTek Gas Engine (`ged.ko`) frame pacing and FPSGO dynamic frequency scaling.
-
-#### Phase 3: Multimedia & Peripheral Validation
-- **Audio Bringup:** ALSA SoC machine driver, MT6368/MT6363 codec integration, and audio routing.
-- **Camera Bringup:** Sensor probing, V4L2 camera framework, and ISP clocking for all 6 camera sensors.
-- **Wireless Connectivity:** RIL, Wi-Fi 6, and Bluetooth 5.3 stack validation.
+| 1 | **On-Device Lockscreen Verification** | Active | New `mali-r54` + HWC/MML/GPUEB + `nxp_i2c`/`p73` + `cpufreq-hw` images build clean (`227+` `.ko`, `0` `check_syms` errors) and pass all 6 host ABI test suites; hardware flash test pending |
+| 2 | **Audio DSP / IPI (`adsp/`, `audio_ipi/`)** | Deferred | Currently commented out in `drivers/misc/mediatek/Makefile`; add `audio_ipi_dma.c` queue-ready guard before re-enabling |
+| 3 | **Camera ISP & Connectivity Bringup** | Deferred | Camera ISP/CCD (`camisp`, `ccd`) and extra MTK connectivity modules remain trimmed for initial lockscreen boot |
+| 4 | **Touchscreen Firmware** | Verified on vendor | `nt36672c` firmware is loaded from `/vendor/firmware` on stock ROMs |
 
 ---
 
