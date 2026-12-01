@@ -38,6 +38,12 @@ this file is only for attribution of xaga
 	status = "disabled";
 };
 
+/* Default usb0 role-switch to peripheral at probe so adb/gadget device session
+ * starts immediately without waiting on Type-C mux role negotiation. */
+&ssusb {
+	role-switch-default-mode = "peripheral";
+};
+
 /* xaga has no DisplayPort output - keep the DP TX and DP INTF blocks
  * disabled so the 6.12 dp_tx/dp_intf drivers do not probe and spam
  * missing-reg/clock errors. */

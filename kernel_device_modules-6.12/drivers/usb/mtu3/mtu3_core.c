@@ -1376,6 +1376,13 @@ int ssusb_gadget_suspend(struct ssusb_mtk *ssusb, pm_message_t msg)
 	if (mtu->connected)
 		return -EBUSY;
 
+	/*
+	 * XAGA-PORT: keep the U2 PHY alive while D+ pull-up is driven so
+	 * runtime autosuspend does not power off the PHY before host enumeration.
+	 */
+	if (mtu->softconnect)
+		return -EBUSY;
+
 	mtu3_dev_suspend(mtu);
 	synchronize_irq(mtu->irq);
 

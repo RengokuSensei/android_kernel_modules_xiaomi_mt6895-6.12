@@ -3739,6 +3739,10 @@ static void mtk_dsi_stop(struct mtk_dsi *dsi)
 	writel(0, dsi->regs + DSI_START);
 	writel(0, dsi->regs + DSI_INTEN);
 	writel(0, dsi->regs + DSI_INTSTA);
+	if (dsi->irq > 0 && dsi->irq_enabled) {
+		disable_irq_nosync(dsi->irq);
+		dsi->irq_enabled = false;
+	}
 }
 
 static void mtk_dsi_set_interrupt_enable(struct mtk_dsi *dsi)
@@ -3789,6 +3793,10 @@ static void mtk_dsi_set_interrupt_enable(struct mtk_dsi *dsi)
 
 	writel(0, dsi->regs + DSI_INTSTA);
 	writel(inten, dsi->regs + DSI_INTEN);
+	if (dsi->irq > 0 && !dsi->irq_enabled) {
+		enable_irq(dsi->irq);
+		dsi->irq_enabled = true;
+	}
 }
 
 static void mtk_dsi_irq_data_set(struct mtk_dsi *dsi, u32 irq_bit)
@@ -14814,6 +14822,10 @@ static int mtk_dsi_io_cmd(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle,
 					comp->regs_pa + DSI_INTEN, inten, inten);
 			}
 		}
+		if (dsi->irq > 0 && !dsi->irq_enabled) {
+			enable_irq(dsi->irq);
+			dsi->irq_enabled = true;
+		}
 	}
 		break;
 	case IRQ_LEVEL_NORMAL:
@@ -14871,6 +14883,10 @@ static int mtk_dsi_io_cmd(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle,
 				cmdq_pkt_write(handle, comp->cmdq_base,
 					comp->regs_pa + DSI_INTEN, inten, inten);
 			}
+		}
+		if (dsi->irq > 0 && !dsi->irq_enabled) {
+			enable_irq(dsi->irq);
+			dsi->irq_enabled = true;
 		}
 	}
 		break;
@@ -16998,7 +17014,8 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 		irq_set_status_flags(irq, IRQ_TYPE_LEVEL_HIGH);
 		ret = devm_request_irq(
 			&pdev->dev, irq, dsi->driver_data->irq_handler,
-			IRQF_TRIGGER_NONE | IRQF_SHARED, dev_name(&pdev->dev), dsi);
+			IRQF_TRIGGER_NONE | IRQF_SHARED | IRQF_NO_AUTOEN,
+			dev_name(&pdev->dev), dsi);
 		if (ret) {
 			DDPAEE("%s:%d, failed to request irq:%d ret:%d\n",
 					__func__, __LINE__,
@@ -17006,6 +17023,8 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 			ret = -EPROBE_DEFER;
 			goto error;
 		}
+		dsi->irq = irq;
+		dsi->irq_enabled = false;
 	}
 	init_waitqueue_head(&dsi->irq_wait_queue);
 
@@ -17086,6 +17105,11 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 					dsi->panel->enabled = true;
 				}
 				dsi->clk_refcnt = 1;
+				if (dsi->irq > 0 && !dsi->irq_enabled) {
+					writel(0, dsi->regs + DSI_INTSTA);
+					enable_irq(dsi->irq);
+					dsi->irq_enabled = true;
+				}
 				if (dsi->ext && dsi->ext->is_connected == -1)
 					dsi->ext->is_connected =
 						panel_connection_from_atag() & BIT(alias);

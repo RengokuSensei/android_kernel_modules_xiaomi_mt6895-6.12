@@ -226,6 +226,8 @@ struct mtk_dsi {
 	bool output_en;
 	bool lk_dsi_enabled;
 	bool doze_enabled;
+	int irq;
+	bool irq_enabled;
 	u32 irq_data;
 	wait_queue_head_t irq_wait_queue;
 	struct mtk_dsi_driver_data *driver_data;

@@ -1486,8 +1486,10 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 		lcm_panel_vddi_enable(dev);
 	else
 		pr_err("%s init vrf18_aif regulator error\n", __func__);
-	ctx->prepared = true;
-	ctx->enabled = true;
+	/* Reset prepared/enabled so drm_panel_prepare()/enable() actually send
+	 * sleep-out and DSC init commands when LK did not leave DSI active. */
+	ctx->prepared = false;
+	ctx->enabled = false;
 	ctx->hbm_enabled = false;
 	ctx->panel_info = panel_name;
 	ctx->dynamic_fps = 60;
