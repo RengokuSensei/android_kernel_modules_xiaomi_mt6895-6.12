@@ -74,6 +74,12 @@ ifeq ($(MTK_PLATFORM_VERSION),mt6895)
     ccflags-y += -DCONFIG_MALI_MTK_GPU_BM_2=1
     ccflags-y += -DCONFIG_MALI_MTK_CHECK_FATAL_SIGNAL=1
     ccflags-y += -DCONFIG_MALI_MTK_GPU_FREQUENCY_TRACE=1
+    ccflags-y += -Wno-unused-parameter -Wno-missing-prototypes -Wno-sign-compare \
+                 -Wno-shift-negative-value -Wno-cast-function-type \
+                 -Wno-missing-field-initializers -Wno-type-limits -Wno-unused-macros \
+                 -Wno-unused-variable -Wno-unused-function \
+                 -Wno-unused-but-set-variable -Wno-implicit-fallthrough \
+                 -Wno-visibility
 endif
 
 ifeq ($(BUILD_RULE),OOT)

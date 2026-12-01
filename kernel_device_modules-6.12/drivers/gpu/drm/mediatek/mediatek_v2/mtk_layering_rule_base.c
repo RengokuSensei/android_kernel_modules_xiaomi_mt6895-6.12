@@ -3940,7 +3940,7 @@ _copy_layer_info_by_disp(struct drm_mtk_layering_info *disp_info_user,
 			 int debug_mode, unsigned int disp_idx)
 {
 	struct drm_mtk_layering_info *l_info = &layering_info;
-	unsigned long layer_size = 0;
+	unsigned long layer_size = 0, mml_cfg_size = 0;
 	int ret = 0;
 
 	if (l_info->layer_num[disp_idx] <= 0) {
@@ -3954,6 +3954,8 @@ _copy_layer_info_by_disp(struct drm_mtk_layering_info *disp_info_user,
 
 	layer_size = sizeof(struct drm_mtk_layer_config) *
 		     disp_info_user->layer_num[disp_idx];
+	mml_cfg_size = sizeof(struct mml_frame_info) *
+		       disp_info_user->layer_num[disp_idx];
 
 	if (debug_mode) {
 		memcpy(disp_info_user->input_config[disp_idx],
