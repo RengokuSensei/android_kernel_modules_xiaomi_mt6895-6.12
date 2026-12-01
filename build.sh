@@ -521,8 +521,8 @@ for line in lines:
         add = [d for d in extra if d not in deps.split()]
         if add:
             line = line.rstrip('\n') + (' ' if deps else '') + ' '.join(add) + '\n'
-    # mali_kbase_mt6895.ko must load after memory allocators, ged, mfgcfg clock driver, and fhctl
-    if line.startswith('mali_kbase_mt6895.ko:'):
+    # mali_kbase.ko must load after memory allocators, ged, mfgcfg clock driver, and fhctl
+    if line.startswith('mali_kbase.ko:'):
         deps = line.rstrip('\n').split(':', 1)[1]
         extra = ['mali_prot_alloc.ko', 'mali_mgm.ko', 'ged.ko', 'clk-mt6895-mfgcfg.ko', 'fhctl.ko']
         add = [d for d in extra if d not in deps.split()]
@@ -642,10 +642,7 @@ PYEOF
     # mediatek-drm -> dispsys_config probe waits on iommu/power-domain that are
     # not yet loaded -> no drm dev -> recovery graphics timeout (2026-08-12).
     cp modules.load modules.load.recovery
-    # Set default module options for mali_kbase (also customizable via magiskboot repack)
-    cat << 'EOF' > modules.options
-options mali_kbase_mt6895 mali_hw_seq_mask=7 csf_workaround=1 mali_strip_share=0
-EOF
+    : > modules.options
     cp modules.options modules.options.recovery 2>/dev/null || true
     if [ -f "$VD/vendor_ramdisk/rd/lib/modules/isee.ko" ]; then
         if llvm-nm -u "$VD/vendor_ramdisk/rd/lib/modules/isee.ko" 2>/dev/null | grep -q 'bootprof_log_boot' || \

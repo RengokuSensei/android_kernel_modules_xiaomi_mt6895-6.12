@@ -57,7 +57,7 @@ ifneq ($(CONFIG_MTK_GPU_SUPPORT),)
     obj-y += gpueb/
     obj-y += gpu_pdma/
     obj-y += hal/
-    obj-y += mali-valhall/
+    obj-y += mali-r54/
 
 ifneq ($(filter-out "" '',$(CONFIG_MTK_GPU_VERSION)),)
 # GPU R5P0

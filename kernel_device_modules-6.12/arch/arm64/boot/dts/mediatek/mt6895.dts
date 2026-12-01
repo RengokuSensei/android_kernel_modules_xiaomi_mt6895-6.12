@@ -29,6 +29,7 @@
 / {
 	model = "MT6895";
 	compatible = "mediatek,MT6895";
+	xaga,dt-ver = "xaga-6.12";
 	interrupt-parent = <&gic>;
 	#address-cells = <2>;
 	#size-cells = <2>;
@@ -6315,6 +6316,7 @@
 				"hs";
 			phys = <&mipi_tx_config0>;
 			phy-names = "dphy";
+			power-domains = <&scpsys MT6895_POWER_DOMAIN_DISP>;
 		};
 
 		dsi_te: dsi_te {

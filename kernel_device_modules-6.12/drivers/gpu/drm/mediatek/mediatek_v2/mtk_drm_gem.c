@@ -65,8 +65,6 @@ static struct mtk_drm_gem_obj *mtk_drm_gem_init(struct drm_device *dev,
 	return mtk_gem_obj;
 }
 
-/* Following function is not used in mtk_drm_fb_gem_insert() so far,*/
-/* Need verify before use it. */
 static struct sg_table *mtk_gem_vmap_pa(struct mtk_drm_gem_obj *mtk_gem,
 					phys_addr_t pa, int cached,
 					struct device *dev,
@@ -90,7 +88,7 @@ static struct sg_table *mtk_gem_vmap_pa(struct mtk_drm_gem_obj *mtk_gem,
 	pages = kmalloc_array(npages, sizeof(struct page *), GFP_KERNEL);
 	if (!pages) {
 		DDPPR_ERR("pages creation failed\n");
-		return NULL;
+		return ERR_PTR(-ENOMEM);
 	}
 
 	pgprot = cached ? PAGE_KERNEL : pgprot_writecombine(PAGE_KERNEL);
@@ -98,33 +96,53 @@ static struct sg_table *mtk_gem_vmap_pa(struct mtk_drm_gem_obj *mtk_gem,
 		pages[i] = phys_to_page(pa_align + i * PAGE_SIZE);
 
 	va_align = vmap(pages, npages, VM_MAP, pgprot);
+	if (!va_align) {
+		ret = -ENOMEM;
+		goto err_pages;
+	}
 
 	sgt = kzalloc(sizeof(*sgt), GFP_KERNEL);
 	if (!sgt) {
-		kfree(pages);
-		vunmap(va_align);
 		DDPPR_ERR("sgt creation failed\n");
-		return NULL;
+		ret = -ENOMEM;
+		goto err_vmap;
 	}
 
 	ret = sg_alloc_table_from_pages(sgt, pages, npages, 0, size, GFP_KERNEL);
 
 	if (ret < 0) {
 		DDPPR_ERR("sg_alloc_table_from_pages failed with ret %d\n", ret);
-		kfree(pages);
-		kfree(sgt);
-		vunmap(va_align);
-		return NULL;
+		goto err_sgt;
 	}
 	attrs = DMA_ATTR_SKIP_CPU_SYNC;
-	dma_map_sg_attrs(mtk_smmu_get_shared_device(dev), sgt->sgl, sgt->nents, 0, attrs);
+	if (!dma_map_sg_attrs(mtk_smmu_get_shared_device(dev), sgt->sgl,
+			     sgt->nents, DMA_BIDIRECTIONAL, attrs)) {
+		ret = -EIO;
+		goto err_sg;
+	}
 	*fb_pa = sg_dma_address(sgt->sgl);
+	if (dma_mapping_error(mtk_smmu_get_shared_device(dev), *fb_pa)) {
+		dma_unmap_sg_attrs(mtk_smmu_get_shared_device(dev), sgt->sgl,
+				   sgt->nents, DMA_BIDIRECTIONAL, attrs);
+		ret = -EIO;
+		goto err_sg;
+	}
 
 	mtk_gem->cookie = va_align;
 
 	kfree(pages);
 
 	return sgt;
+
+err_sg:
+	sg_free_table(sgt);
+err_sgt:
+	kfree(sgt);
+err_vmap:
+	vunmap(va_align);
+err_pages:
+	kfree(pages);
+	return ERR_PTR(ret);
 }
 
 static inline void *mtk_gem_dma_alloc(struct device *dev, size_t size,
@@ -160,6 +178,54 @@ static inline void mtk_gem_dma_free(struct device *dev, size_t size,
 	DRM_MMP_EVENT_END(dma_free, line, 0);
 }
 
+/* Map LK scanout only after the vendor display domain has been attached. */
+static int mtk_drm_map_boot_fb(struct drm_device *dev, phys_addr_t base,
+			       size_t size)
+{
+	struct mtk_drm_private *priv = dev->dev_private;
+	struct iommu_domain *domain;
+	phys_addr_t pa;
+	size_t offset, mapped = 0;
+	int ret;
+
+	if (priv->data->mmsys_id != MMSYS_MT6895 ||
+	    !mtk_drm_helper_get_opt(priv->helper_opt, MTK_DRM_OPT_USE_M4U))
+		return 0;
+
+	if (!base || !size || !IS_ALIGNED(base, PAGE_SIZE) ||
+	    !IS_ALIGNED(size, PAGE_SIZE) || !priv->dma_dev)
+		return -EINVAL;
+
+	domain = iommu_get_domain_for_dev(priv->dma_dev);
+	if (!domain || !iommu_is_dma_domain(domain))
+		return -ENODEV;
+
+	if (base < domain->geometry.aperture_start ||
+	    base > domain->geometry.aperture_end ||
+	    size - 1 > domain->geometry.aperture_end - base)
+		return -ERANGE;
+
+	/* Never accept -EEXIST unless the whole range already maps to LK PA. */
+	for (offset = 0; offset < size; offset += PAGE_SIZE) {
+		pa = iommu_iova_to_phys(domain, base + offset);
+		if (pa == base + offset)
+			mapped += PAGE_SIZE;
+		else if (pa)
+			return -EEXIST;
+	}
+	if (mapped == size)
+		return 0;
+	if (mapped)
+		return -EEXIST;
+
+	ret = iommu_map(domain, base, base, size, IOMMU_READ | IOMMU_WRITE,
+			GFP_KERNEL);
+	if (!ret)
+		dev_info(dev->dev, "LK framebuffer mapped after attach: %pa + %#zx\n",
+			 &base, size);
+	return ret;
+}
+
 struct mtk_drm_gem_obj *mtk_drm_fb_gem_insert(struct drm_device *dev,
 					      size_t size, phys_addr_t fb_base,
 					      unsigned int vramsize)
@@ -169,6 +235,7 @@ struct mtk_drm_gem_obj *mtk_drm_fb_gem_insert(struct drm_device *dev,
 	struct sg_table *sgt;
 	dma_addr_t fb_pa = 0;
 	struct mtk_drm_private *private = dev->dev_private;
+	int ret;
 
 	DDPINFO("%s+\n", __func__);
 	mtk_gem = mtk_drm_gem_init(dev, vramsize);
@@ -184,6 +251,16 @@ struct mtk_drm_gem_obj *mtk_drm_fb_gem_insert(struct drm_device *dev,
 	mtk_gem->dma_attrs = DMA_ATTR_WRITE_COMBINE;
 
 	sgt = mtk_gem_vmap_pa(mtk_gem, fb_base, 0, dev->dev, &fb_pa);
+	if (IS_ERR(sgt)) {
+		ret = PTR_ERR(sgt);
+		goto err_gem;
+	}
+
+	ret = mtk_drm_map_boot_fb(dev, fb_base, mtk_gem->size);
+	if (ret) {
+		dev_err(dev->dev, "cannot map LK framebuffer: %d\n", ret);
+		goto err_dma;
+	}
 
 	mtk_gem->sec = false;
 
@@ -200,6 +277,17 @@ struct mtk_drm_gem_obj *mtk_drm_fb_gem_insert(struct drm_device *dev,
 		__func__, mtk_gem->cookie, &mtk_gem->dma_addr, size, vramsize);
 
 	return mtk_gem;
+
+err_dma:
+	dma_unmap_sg_attrs(mtk_smmu_get_shared_device(dev->dev), sgt->sgl,
+			   sgt->nents, DMA_BIDIRECTIONAL, DMA_ATTR_SKIP_CPU_SYNC);
+	sg_free_table(sgt);
+	kfree(sgt);
+	vunmap(mtk_gem->cookie);
+err_gem:
+	drm_gem_object_release(obj);
+	kfree(mtk_gem);
+	return ERR_PTR(ret);
 }
 
 void mtk_drm_fb_gem_release(struct drm_device *dev)

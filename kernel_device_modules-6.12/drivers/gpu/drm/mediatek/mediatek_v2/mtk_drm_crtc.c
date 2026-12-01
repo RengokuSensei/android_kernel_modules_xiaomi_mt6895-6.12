@@ -11295,6 +11295,7 @@ int mtk_crtc_fill_fb_para(struct mtk_drm_crtc *mtk_crtc)
 
 	if (_parse_tag_videolfb(&vramsize, &fb_base, &fps) < 0) {
 		DDPPR_ERR("Can't access buffer info from dts\n");
+		return -EINVAL;
 	} else {
 		fb_info->fb_pa = fb_base;
 		fb_info->width = ALIGN_TO_32(mtk_crtc->base.mode.hdisplay);
@@ -11347,15 +11348,20 @@ void mtk_crtc_exec_atf_prebuilt_instr(struct mtk_drm_crtc *mtk_crtc,
 }
 #endif
 
-void mtk_crtc_enable_iommu_runtime(struct mtk_drm_crtc *mtk_crtc,
-			   struct cmdq_pkt *handle)
+static int mtk_crtc_enable_iommu_runtime(struct mtk_drm_crtc *mtk_crtc,
+					 struct cmdq_pkt *handle)
 {
-	int i, j;
+	int i, j, ret;
 	struct mtk_ddp_comp *comp;
 	struct mtk_drm_private *priv = mtk_crtc->base.dev->dev_private;
 
-	if (drm_crtc_index(&mtk_crtc->base) == 0)
-		mtk_crtc_fill_fb_para(mtk_crtc);
+	if (drm_crtc_index(&mtk_crtc->base) == 0) {
+		ret = mtk_crtc_fill_fb_para(mtk_crtc);
+		if (ret) {
+			DDPPR_ERR("cannot prepare LK framebuffer: %d\n", ret);
+			return ret;
+		}
+	}
 
 #ifndef DRM_CMDQ_DISABLE
 	if (mtk_drm_helper_get_opt(priv->helper_opt, MTK_DRM_OPT_USE_M4U)) {
@@ -11393,6 +11399,8 @@ void mtk_crtc_enable_iommu_runtime(struct mtk_drm_crtc *mtk_crtc,
 					OVL_REPLACE_BOOTUP_MVA, &priv->fb_info);
 		}
 	}
+
+	return 0;
 }
 
 #ifndef DRM_CMDQ_DISABLE
@@ -16969,13 +16977,13 @@ void mtk_drm_crtc_init_para(struct drm_crtc *crtc)
 	mtk_crtc->mml_cfg_pq = NULL;
 }
 
-void mtk_crtc_first_enable_ddp_config(struct mtk_drm_crtc *mtk_crtc)
+static int mtk_crtc_first_enable_ddp_config(struct mtk_drm_crtc *mtk_crtc)
 {
 	struct drm_crtc *crtc = &mtk_crtc->base;
 	struct cmdq_pkt *cmdq_handle;
 	struct mtk_ddp_comp *comp;
 	struct mtk_ddp_config cfg = {0};
-	int i, j;
+	int i, j, ret;
 	struct mtk_ddp_comp *output_comp;
 	struct mtk_drm_private *priv = mtk_crtc->base.dev->dev_private;
 	struct mtk_crtc_state *mtk_crtc_state = to_mtk_crtc_state(crtc->state);
@@ -17183,7 +17191,7 @@ void mtk_crtc_first_enable_ddp_config(struct mtk_drm_crtc *mtk_crtc)
 
 	if (!cmdq_handle) {
 		DDPPR_ERR("%s:%d NULL cmdq handle\n", __func__, __LINE__);
-		return;
+		return -ENOMEM;
 	}
 
 	cmdq_pkt_clear_event(cmdq_handle,
@@ -17203,7 +17211,11 @@ void mtk_crtc_first_enable_ddp_config(struct mtk_drm_crtc *mtk_crtc)
 	if (mtk_drm_helper_get_opt(priv->helper_opt,
 				MTK_DRM_OPT_USE_M4U)) {
 		DDPINFO("%s crtc%u, enable iommu\n", __func__, drm_crtc_index(crtc));
-		mtk_crtc_enable_iommu_runtime(mtk_crtc, cmdq_handle);
+		ret = mtk_crtc_enable_iommu_runtime(mtk_crtc, cmdq_handle);
+		if (ret) {
+			cmdq_pkt_destroy(cmdq_handle);
+			return ret;
+		}
 	}
 
 	if (mtk_crtc->is_dual_pipe &&
@@ -17348,6 +17360,8 @@ void mtk_crtc_first_enable_ddp_config(struct mtk_drm_crtc *mtk_crtc)
 		CRTC_MMP_MARK(0, set_dirty, FIRST_ENABLE_DDP_CONFIG, __LINE__);
 		mtk_crtc_set_dirty(mtk_crtc);
 	}
+
+	return 0;
 }
 
 void mtk_crtc_disable_unused_clk(struct drm_crtc *crtc)
@@ -17465,7 +17479,11 @@ void mtk_drm_crtc_first_enable(struct drm_crtc *crtc)
 		mtk_drm_pan_disp_set_hrt_bw(crtc, __func__);
 
 	/* 3. Register configuration */
-	mtk_crtc_first_enable_ddp_config(mtk_crtc);
+	if (mtk_crtc_first_enable_ddp_config(mtk_crtc)) {
+		/* Keep adopted clocks, but do not start or publish an invalid path. */
+		DDPPR_ERR("abort first enable: LK framebuffer configuration failed\n");
+		return;
+	}
 
 	if (disp_helper_get_stage() == DISP_HELPER_STAGE_NORMAL) {
 		/* sodi config */

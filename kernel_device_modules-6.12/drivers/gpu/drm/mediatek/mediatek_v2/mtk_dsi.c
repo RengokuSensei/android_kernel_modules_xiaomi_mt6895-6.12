@@ -4852,15 +4852,32 @@ static void mtk_dsi_poweroff(struct mtk_dsi *dsi)
 		if (--dsi->clk_refcnt != 0)
 			return;
 
+		/*
+		 * Unprepare and idle poweroff can bypass stop(). Drain any
+		 * handler before gating the clocks it needs for register access.
+		 * ULPS completion uses this IRQ earlier in the shutdown path.
+		 */
+		if (dsi->irq > 0) {
+			if (dsi->irq_enabled) {
+				disable_irq_nosync(dsi->irq);
+				dsi->irq_enabled = false;
+			}
+			synchronize_irq(dsi->irq);
+		}
+
+		writel(0, dsi->regs + DSI_INTEN);
+		writel(0, dsi->regs + DSI_INTSTA);
+		writel(0, dsi->regs + DSI_START);
+		writel(0, dsi->regs + dsi->driver_data->reg_cmdq0_ofs);
+		/* Flush the interrupt mask and final writes while MMIO is live. */
+		readl(dsi->regs + DSI_INTEN);
+
 		if (skip_clk_prepare) {
 			skip_clk_prepare = 0;
 		} else {
 			clk_disable_unprepare(dsi->engine_clk);
 			clk_disable_unprepare(dsi->digital_clk);
 		}
-
-		writel(0, dsi->regs + DSI_START);
-		writel(0, dsi->regs + dsi->driver_data->reg_cmdq0_ofs);
 
 		phy_power_off(dsi->phy);
 		pm_runtime_put_sync(dsi->host.dev);

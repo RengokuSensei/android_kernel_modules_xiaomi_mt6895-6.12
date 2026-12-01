@@ -1,0 +1,2 @@
+# SPDX-License-Identifier: GPL-2.0
+mali_kbase-y += platform/mt6895/mali_kbase_config_mt6895.o

@@ -241,6 +241,7 @@ struct mtk_rdma_cfg_info {
  */
 struct mtk_disp_rdma {
 	struct mtk_ddp_comp ddp_comp;
+	int irq;
 	struct drm_crtc *crtc;
 	const struct mtk_disp_rdma_data *data;
 	struct drm_device *drm_dev;
@@ -1482,13 +1483,20 @@ static void mtk_rdma_prepare(struct mtk_ddp_comp *comp)
 
 static void mtk_rdma_unprepare(struct mtk_ddp_comp *comp)
 {
+	struct mtk_disp_rdma *rdma = comp_to_rdma(comp);
 	struct mtk_drm_private *private = NULL;
 #if IS_ENABLED(POLLING_RDMA_OUTPUT_LINE_ENABLE)
 	int crtc_id;
 #endif
-#ifdef SHARE_WROT_SRAM
-	struct mtk_disp_rdma *rdma = comp_to_rdma(comp);
-#endif
+
+	/*
+	 * stop() may use CMDQ; make the final interrupt mask synchronous
+	 * before losing register access.  The Linux IRQ line is shared.
+	 */
+	writel(0, comp->regs + DISP_REG_RDMA_INT_ENABLE);
+	writel(0, comp->regs + DISP_REG_RDMA_INT_STATUS);
+	readl(comp->regs + DISP_REG_RDMA_INT_ENABLE);
+	synchronize_irq(rdma->irq);
 
 	if (comp->mtk_crtc) {
 		private = comp->mtk_crtc->base.dev->dev_private;
@@ -1704,6 +1712,7 @@ static int mtk_disp_rdma_probe(struct platform_device *pdev)
 	irq = platform_get_irq(pdev, 0);
 	if (irq < 0)
 		return irq;
+	priv->irq = irq;
 
 	comp_id = mtk_ddp_comp_get_id(dev->of_node, MTK_DISP_RDMA);
 	if ((int)comp_id < 0) {

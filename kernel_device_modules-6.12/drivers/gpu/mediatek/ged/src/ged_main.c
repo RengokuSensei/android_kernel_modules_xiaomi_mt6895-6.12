@@ -49,6 +49,7 @@
 #include "mtk_drm_arr.h"
 #if defined(CONFIG_MTK_GPUFREQ_V2)
 #include <ged_gpufreq_v2.h>
+#include <gpufreq_v2.h>
 #else
 #include <ged_gpufreq_v1.h>
 #endif /* CONFIG_MTK_GPUFREQ_V2 */
@@ -738,6 +739,13 @@ static int ged_pdrv_probe(struct platform_device *pdev)
 	GED_ERROR err = GED_OK;
 
 	GED_LOGI("@%s: start to probe ged driver\n", __func__);
+
+#if IS_ENABLED(CONFIG_MTK_GPUFREQ_V2)
+	/* Wait before creating proc/sysfs entries: a deferred probe is retried. */
+	if (!ged_gpufreq_bringup() && gpufreq_get_opp_num(TARGET_DEFAULT) <= 0)
+		return dev_err_probe(&pdev->dev, -EPROBE_DEFER,
+			"GPUFREQ has no usable OPP table yet\n");
+#endif
 
 	if (proc_create(GED_DRIVER_DEVICE_NAME, 0644, NULL, &ged_proc_fops)
 		== NULL) {

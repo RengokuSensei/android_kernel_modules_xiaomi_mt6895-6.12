@@ -7,6 +7,7 @@
 #include <drm/drm_framebuffer.h>
 #include <linux/clk.h>
 #include <linux/component.h>
+#include <linux/of.h>
 #include <linux/of_device.h>
 #include <linux/of_irq.h>
 #include <linux/platform_device.h>
@@ -44,6 +45,7 @@
 #include "../mml/mtk-mml.h"
 #include <soc/mediatek/smi.h>
 #include "mtk_drm_fb.h"
+#include "mtk_drm_xaga_blend.h"
 
 /* xaga (2026-08-15): SMI data-path self recovery. On a frame underflow
  * with SMI requests hung (GREQ_LAYER_CNT > threshold, seen as OVL1
@@ -533,6 +535,7 @@ struct mtk_disp_ovl {
 	const struct mtk_disp_ovl_data *data;
 	unsigned int underflow_cnt;
 	bool ovl_dis;
+	bool xaga_legacy_blend;
 	int bg_w, bg_h;
 	struct clk *fbdc_clk;
 	struct mtk_ovl_backup_info backup_info[MAX_LAYER_NUM];
@@ -2796,7 +2799,13 @@ static void mtk_ovl_layer_config(struct mtk_ddp_comp *comp, unsigned int idx,
 	DDPINFO("Blending: state->base.alpha =0x%x, alpha = 0x%x\n", state->base.alpha, alpha);
 	if (state->base.fb) {
 		if (state->base.fb->format->has_alpha) {
-			pixel_blend_mode = state->base.pixel_blend_mode;
+			/* xaga: read mtk_fb_get_modifier() because mtk_drm_fb
+			 * strips 0x0a.. from fb->modifier to LINEAR.
+			 */
+			pixel_blend_mode = xaga_ovl_pixel_blend_mode(
+				ovl->xaga_legacy_blend, true,
+				mtk_fb_get_modifier(state->base.fb),
+				state->base.pixel_blend_mode);
 			DDPINFO("Blending:real alpha exist X mode(%x)\n", fmt);
 		}
 		DDPINFO("Blending: has_alpha %d pixel_blend_mode=0x%x\n",
@@ -6117,6 +6126,9 @@ static int mtk_disp_ovl_probe(struct platform_device *pdev)
 	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
 	if (!priv)
 		return -ENOMEM;
+
+	priv->xaga_legacy_blend = of_machine_is_compatible("mediatek,MT6895") &&
+		of_property_read_bool(of_root, "xaga,dt-ver");
 
 	irq = platform_get_irq(pdev, 0);
 	if (irq < 0)

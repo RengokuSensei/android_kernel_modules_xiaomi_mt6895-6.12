@@ -33,6 +33,7 @@ ccflags-y += \
 obj-$(CONFIG_MTK_GPU_SUPPORT) += mtk_gpufreq_wrapper.o
 mtk_gpufreq_wrapper-y := \
 	gpufreq_v2.o \
+	gpufreq_xaga_legacy.o \
 	gpufreq_history.o \
 	gpufreq_debug.o
 

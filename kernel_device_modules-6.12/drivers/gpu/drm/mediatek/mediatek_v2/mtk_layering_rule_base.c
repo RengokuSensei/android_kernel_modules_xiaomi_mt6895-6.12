@@ -42,6 +42,10 @@
 #include "mtk_dsi.h"
 
 #include "../mml/mtk-mml.h"
+#include <drm/drm_file.h>
+#include <drm/drm_ioctl.h>
+#include "mtk_drm_xaga_legacy.h"
+#include "mtk_drm_xaga_convert.h"
 #include "../mml/mtk-mml-color.h"
 #include "../mml/mtk-mml-drm-adaptor.h"
 #include "mtk_disp_oddmr/mtk_disp_oddmr.h"
@@ -3881,6 +3885,8 @@ _copy_layer_info_from_disp(struct drm_mtk_layering_info *disp_info_user,
 	if (debug_mode) {
 		memcpy(l_info->input_config[disp_idx],
 		       disp_info_user->input_config[disp_idx], layer_size);
+		if (debug_mode == XAGA_LAYERING_KERNEL_BUFFERS)
+			memcpy(l_info->mml_cfg[disp_idx], disp_info_user->mml_cfg[disp_idx], mml_cfg_size);
 	} else {
 		if (copy_from_user(l_info->input_config[disp_idx],
 				   disp_info_user->input_config[disp_idx],
@@ -3952,6 +3958,8 @@ _copy_layer_info_by_disp(struct drm_mtk_layering_info *disp_info_user,
 	if (debug_mode) {
 		memcpy(disp_info_user->input_config[disp_idx],
 		       l_info->input_config[disp_idx], layer_size);
+		if (debug_mode == XAGA_LAYERING_KERNEL_BUFFERS)
+			memcpy(disp_info_user->mml_cfg[disp_idx], l_info->mml_cfg[disp_idx], mml_cfg_size);
 	} else {
 		if (copy_to_user(disp_info_user->input_config[disp_idx],
 				 l_info->input_config[disp_idx], layer_size)) {
@@ -5693,6 +5701,148 @@ static int gen_hrt_pattern(struct drm_device *dev)
 #endif
 
 /**** UT Program end ****/
+
+/* Native kernel buffers passed to the layering engine, distinct from its UT mode. */
+
+static int mtk_xaga_layering_kernel(struct drm_device *dev, void *data,
+	struct drm_file *file_priv)
+{
+	struct xaga_layering_info *old = data;
+	struct drm_mtk_layering_info *native;
+	struct xaga_layer_config *layers[3] = {};
+	struct xaga_mml_frame_info *mml[3] = {};
+	int ret = -ENOMEM, i, j;
+
+	native = kzalloc(sizeof(*native), GFP_KERNEL);
+	if (!native)
+		return -ENOMEM;
+	for (i = 0; i < LYE_CRTC; i++) {
+		native->gles_head[i] = -1;
+		native->gles_tail[i] = -1;
+	}
+	native->hrt_num = old->hrt_num;
+	native->res_idx = old->res_idx;
+	native->hrt_weight = old->hrt_weight;
+	native->hrt_idx = old->hrt_idx;
+	for (i = 0; i < 3; i++) {
+		int count = old->layer_num[i];
+
+		if (count < 0) {
+			ret = -EINVAL;
+			goto out;
+		}
+		native->disp_mode[i] = old->disp_mode[i];
+		native->disp_mode_idx[i] = old->disp_mode_idx[i];
+		native->layer_num[i] = count;
+		native->gles_head[i] = old->gles_head[i];
+		native->gles_tail[i] = old->gles_tail[i];
+		if (!count)
+			continue;
+		if (!old->input_config[i]) {
+			ret = -EFAULT;
+			goto out;
+		}
+		native->disp_list |= BIT(i);
+		layers[i] = memdup_user(u64_to_user_ptr(old->input_config[i]),
+			array_size(count, sizeof(*layers[i])));
+		if (IS_ERR(layers[i])) {
+			ret = PTR_ERR(layers[i]);
+			layers[i] = NULL;
+			goto out;
+		}
+		native->input_config[i] = kcalloc(count, sizeof(*native->input_config[i]), GFP_KERNEL);
+		native->mml_cfg[i] = kcalloc(count, sizeof(*native->mml_cfg[i]), GFP_KERNEL);
+		if (!native->input_config[i] || !native->mml_cfg[i])
+			goto out;
+		for (j = 0; j < count; j++)
+			xaga_layer_to_native(&native->input_config[i][j], &layers[i][j]);
+		if (old->mml_cfg[i]) {
+			mml[i] = memdup_user(u64_to_user_ptr(old->mml_cfg[i]),
+				array_size(count, sizeof(*mml[i])));
+			if (IS_ERR(mml[i])) {
+				ret = PTR_ERR(mml[i]);
+				mml[i] = NULL;
+				goto out;
+			}
+			for (j = 0; j < count; j++) {
+				if (mml[i][j].dest_cnt > 2) {
+					ret = -EINVAL;
+					goto out;
+				}
+				xaga_mml_to_native(&native->mml_cfg[i][j], &mml[i][j]);
+			}
+		}
+	}
+
+	mutex_lock(&layering_rule_lock);
+	/* Native ioctls leave released pointers in this cache. Track only this call's copies. */
+	memset(layering_info.input_config, 0, sizeof(layering_info.input_config));
+	memset(layering_info.mml_cfg, 0, sizeof(layering_info.mml_cfg));
+	ret = layering_rule_start(native, XAGA_LAYERING_KERNEL_BUFFERS, dev);
+	/* This mode copies back into our kernel buffers, so release engine copies here. */
+	for (i = 0; i < LYE_CRTC; i++) {
+		if (is_vmalloc_addr(layering_info.input_config[i]))
+			vfree(layering_info.input_config[i]);
+		if (is_vmalloc_addr(layering_info.mml_cfg[i]))
+			vfree(layering_info.mml_cfg[i]);
+		layering_info.input_config[i] = NULL;
+		layering_info.mml_cfg[i] = NULL;
+	}
+	mutex_unlock(&layering_rule_lock);
+	if (ret)
+		goto out;
+
+	old->hrt_num = native->hrt_num;
+	old->res_idx = native->res_idx;
+	old->hrt_weight = native->hrt_weight;
+	old->hrt_idx = native->hrt_idx;
+	for (i = 0; i < 3; i++) {
+		int count = old->layer_num[i];
+
+		old->gles_head[i] = native->gles_head[i];
+		old->gles_tail[i] = native->gles_tail[i];
+		for (j = 0; j < count; j++) {
+			xaga_layer_from_native(&layers[i][j], &native->input_config[i][j]);
+			if (mml[i])
+				xaga_mml_from_native(&mml[i][j], &native->mml_cfg[i][j]);
+		}
+		if (count && (copy_to_user(u64_to_user_ptr(old->input_config[i]), layers[i],
+			array_size(count, sizeof(*layers[i]))) ||
+			(mml[i] && copy_to_user(u64_to_user_ptr(old->mml_cfg[i]), mml[i],
+			array_size(count, sizeof(*mml[i])))))) {
+			ret = -EFAULT;
+			goto out;
+		}
+	}
+	pr_info_once("[XAGA-DRM] 5.10 layering ABI translated (128-byte header, 60-byte layers)\n");
+out:
+	for (i = 0; i < 3; i++) {
+		kfree(layers[i]);
+		kfree(mml[i]);
+		kfree(native->input_config[i]);
+		kfree(native->mml_cfg[i]);
+	}
+	kfree(native);
+	return ret;
+}
+
+long mtk_xaga_layering_ioctl(struct file *file, unsigned long arg)
+{
+	struct xaga_layering_info old;
+	void __user *argp = (void __user *)arg;
+	int ret;
+
+	if (copy_from_user(&old, argp, sizeof(old)))
+		return -EFAULT;
+	/* Keep the native ioctl's DRM authentication and render-node permission checks. */
+	ret = drm_ioctl_kernel(file, mtk_xaga_layering_kernel, &old,
+		DRM_AUTH | DRM_RENDER_ALLOW);
+	if (ret)
+		return ret;
+	if (copy_to_user(argp, &old, sizeof(old)))
+		return -EFAULT;
+	return 0;
+}
 
 int mtk_layering_rule_ioctl(struct drm_device *dev, void *data,
 			    struct drm_file *file_priv)
